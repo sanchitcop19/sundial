@@ -379,6 +379,15 @@ Pauses longer than two minutes between work segments end the block, even when
 a pause is split across several records. Gaps in recording follow the same
 limit and never count as focus time.
 
+**Deep work** is the work inside focus blocks of at least 25 minutes, pauses
+excluded. Its share of work is taken over all work including time entered by
+hand, which was never observed as focus and so cannot raise it. How fragmented
+the day was shows as context switches per finished workday, with the same
+time-off convention as the averages: a day off is left out of the count, but
+switches on it are added in, so working on a day off can only raise the figure.
+A day with no observed work shows no deep work and no average block rather
+than a number made up from nothing.
+
 The same thing on the command line, including an ASCII heatmap:
 
 ```bash
