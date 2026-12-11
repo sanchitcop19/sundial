@@ -3,7 +3,8 @@ import SundialCore
 
 struct RootView: View {
     @EnvironmentObject var library: Library
-    @Environment(\.scenePhase) private var scenePhase
+    // Qualified: SundialCore has its own `Environment` type.
+    @SwiftUI.Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Group {
