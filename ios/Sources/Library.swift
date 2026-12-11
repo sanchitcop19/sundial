@@ -1,3 +1,4 @@
+import ActivityKit
 import Foundation
 import Combine
 import SundialCore
@@ -25,6 +26,20 @@ final class Library: ObservableObject {
     @Published private(set) var pendingCount = 0
     @Published var activeSession: ManualSession?
 
+    /// Today's classified work seconds as last read here, or nil when this
+    /// load knows no total for today (see `TodayWork`). Nil is unknown,
+    /// never zero.
+    @Published private(set) var todayWorkSeconds: TimeInterval?
+    /// The Live Activity's own last-pushed snapshot, shown in the app so the
+    /// screen and the lock screen agree. Kept — not zeroed — while a reload
+    /// has no total to push.
+    @Published private(set) var liveActivityWorkSeconds: TimeInterval?
+    @Published private(set) var liveActivityUpdatedAt: Date?
+    @Published private(set) var liveActivityMessage: String?
+    @Published private(set) var isLiveActivityActive = false
+
+    private var liveActivity: Activity<WorkActivityAttributes>?
+
     private let bookmarkKey = "sundial.folder.bookmark"
     private let sessionKey = "sundial.session.active"
 
@@ -38,6 +53,14 @@ final class Library: ObservableObject {
         restoreFolder()
         if let d = UserDefaults.standard.data(forKey: sessionKey) {
             activeSession = try? JSONDecoder().decode(ManualSession.self, from: d)
+        }
+        // Adopt an activity left running by a previous session so the screen
+        // reflects it (and the first reload can update or roll it over).
+        if let existing = Activity<WorkActivityAttributes>.activities.first {
+            liveActivity = existing
+            isLiveActivityActive = true
+            liveActivityWorkSeconds = existing.content.state.workSecondsToday
+            liveActivityUpdatedAt = existing.content.state.updatedAt
         }
     }
 
@@ -69,6 +92,9 @@ final class Library: ObservableObject {
         UserDefaults.standard.removeObject(forKey: bookmarkKey)
         folder = nil
         segments = []; totals = Totals(); reviewItems = []; daily = []
+        // No total is known any more. An active activity keeps its last
+        // snapshot (and its "as of" time stands) rather than being zeroed.
+        todayWorkSeconds = nil
     }
 
     // MARK: - Busy state
@@ -126,6 +152,114 @@ final class Library: ObservableObject {
         totals = loaded.totals
         reviewItems = loaded.reviewItems
         if let n = loaded.pendingCount { pendingCount = n }
+        let today = Format.day(Date())
+        todayWorkSeconds = TodayWork.seconds(today: today, totalsDay: loaded.day,
+                                             totals: loaded.totals,
+                                             hasDetail: loaded.hasDetail,
+                                             daily: loaded.daily)
+        await syncLiveActivity(today: today)
+    }
+
+    // MARK: - Live Activity
+
+    static let liveActivityKey = "liveActivity"
+
+    /// Starts the lock-screen/Dynamic Island activity with today's total as
+    /// last read. No server push is involved (`pushType: nil`): the phone
+    /// cannot learn new totals while it is closed, so the activity only
+    /// ever shows what a refresh here last read, with that time on it.
+    func startLiveActivity() async {
+        await run(Self.liveActivityKey) { await startLiveActivityNow() }
+    }
+
+    private func startLiveActivityNow() async {
+        liveActivityMessage = nil
+        guard liveActivity == nil else {
+            liveActivityMessage = "A Live Activity is already running."
+            return
+        }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+            liveActivityMessage = "Live Activities are turned off for Sundial, or "
+                + "unavailable on this device. Turn them on in Settings › Sundial "
+                + "› Live Activities, then try again."
+            return
+        }
+        // Read fresh first, so a total loaded yesterday is never started as
+        // today's, and so the reason below can be honest about what is known.
+        await reload()
+        guard let seconds = todayWorkSeconds else {
+            liveActivityMessage = "No work total for today yet. It appears once "
+                + "the Mac's record for today is in the connected folder — "
+                + "refresh, then try again."
+            return
+        }
+        let now = Date()
+        let state = WorkActivityAttributes.ContentState(
+            workSecondsToday: seconds, updatedAt: now)
+        do {
+            liveActivity = try Activity.request(
+                attributes: WorkActivityAttributes(day: Format.day(now)),
+                content: ActivityContent(
+                    state: state,
+                    staleDate: WorkActivityAttributes.endOfToday(now)),
+                pushType: nil)
+            isLiveActivityActive = true
+            liveActivityWorkSeconds = seconds
+            liveActivityUpdatedAt = now
+        } catch {
+            liveActivityMessage = "Could not start the Live Activity. "
+                + error.localizedDescription
+        }
+    }
+
+    func endLiveActivity() async {
+        await run(Self.liveActivityKey) { await endLiveActivityNow() }
+    }
+
+    private func endLiveActivityNow() async {
+        guard let activity = liveActivity else {
+            isLiveActivityActive = false
+            return
+        }
+        await activity.end(dismissalPolicy: .immediate)
+        clearLiveActivity()
+    }
+
+    private func clearLiveActivity() {
+        liveActivity = nil
+        isLiveActivityActive = false
+        liveActivityWorkSeconds = nil
+        liveActivityUpdatedAt = nil
+        liveActivityMessage = nil
+    }
+
+    /// Runs after every reload. Ends an activity left over from another day,
+    /// drops one the system already ended, and otherwise pushes the freshly
+    /// read total. When this load knows no total for today the activity
+    /// keeps its last snapshot untouched — unknown is not zero.
+    private func syncLiveActivity(today: String) async {
+        guard let activity = liveActivity else { return }
+        switch activity.activityState {
+        case .active, .stale:
+            break
+        case .ended, .dismissed:
+            clearLiveActivity()
+            return
+        @unknown default:
+            break
+        }
+        if TodayWork.shouldEnd(activityDay: activity.attributes.day, today: today) {
+            await activity.end(dismissalPolicy: .immediate)
+            clearLiveActivity()
+            return
+        }
+        guard let seconds = todayWorkSeconds else { return }
+        let state = WorkActivityAttributes.ContentState(
+            workSecondsToday: seconds, updatedAt: Date())
+        await activity.update(ActivityContent(
+            state: state, staleDate: WorkActivityAttributes.endOfToday()))
+        liveActivityWorkSeconds = seconds
+        liveActivityUpdatedAt = state.updatedAt
     }
 
     private nonisolated static func load(from folder: URL, rules current: RuleSet) -> Loaded {
