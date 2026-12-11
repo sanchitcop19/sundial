@@ -17,6 +17,8 @@ targets:
     dependencies:
       - package: Sundial
         product: SundialCore
+      - target: SundialWidget
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.sanchit.sundial.mobile
@@ -37,6 +39,7 @@ targets:
         # No encryption beyond what iOS provides, so TestFlight builds skip
         # the export-compliance question and reach testers unattended.
         ITSAppUsesNonExemptEncryption: false
+        NSSupportsLiveActivities: true
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
@@ -45,3 +48,27 @@ targets:
           - UIInterfaceOrientationLandscapeRight
     # A shared scheme: Xcode Cloud can only build schemes committed with the project.
     scheme: {}
+  SundialWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widget
+      - path: Sources/WorkActivityAttributes.swift
+    dependencies:
+      - package: Sundial
+        product: SundialCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.sanchit.sundial.mobile.widget
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        DEVELOPMENT_TEAM: 6FBCL8RW44
+        CODE_SIGN_STYLE: Automatic
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
