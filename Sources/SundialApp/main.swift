@@ -33,6 +33,22 @@ if args.count > 1, args[1] == "--report" || args[1] == "--daily" {
             print("  \(c.label.padding(toLength: 14, withPad: " ", startingAt: 0))"
                   + Format.duration(t.byState[c] ?? 0))
         }
+        let deep = DeepWorkStats(segments: segs)
+        print("\nDeep work")
+        func deepLine(_ label: String, _ value: String) {
+            print("  \(label.padding(toLength: 14, withPad: " ", startingAt: 0))\(value)")
+        }
+        deepLine("Longest block", Format.duration(deep.longestBlock))
+        let share = deep.deepWorkShare.map {
+            " (\(String(format: "%.0f%% of work", $0 * 100)))"
+        } ?? ""
+        let blockWord = deep.deepBlockCount == 1 ? "block" : "blocks"
+        deepLine("Deep work", "\(Format.duration(deep.deepWork))\(share)"
+                 + " · \(deep.deepBlockCount) \(blockWord)"
+                 + " ≥\(Format.duration(DeepWorkStats.deepBlockMinimum))")
+        deepLine("Avg. block", "\(deep.averageBlockLength.map(Format.duration) ?? "—")"
+                 + " · \(deep.blockCount) focus blocks")
+        deepLine("Switches", "\(deep.contextSwitches)")
         let review = ReviewItem.build(from: segs)
         let actionable = review.filter(\.isActionable)
         if !actionable.isEmpty {
@@ -360,6 +376,21 @@ if args.count > 1, args[1] == "--stats" {
               + (s.days.contains(where: \.isTimeOff) ? " and days off" : "") + " excluded")
     }
     print("  Longest focus     \(Format.duration(s.longestFocus))")
+    let deepShare = s.deepWorkShare.map {
+        " (\(String(format: "%.0f%% of work", $0 * 100)))"
+    } ?? ""
+    let deepWord = s.deepWorkBlocks == 1 ? "block" : "blocks"
+    print("  Deep work         \(Format.duration(s.totalDeepWork))\(deepShare)"
+          + " · \(s.deepWorkBlocks) \(deepWord)"
+          + " ≥\(Format.duration(DeepWorkStats.deepBlockMinimum))")
+    if let avgBlock = s.averageFocusBlockLength {
+        print("  Avg focus block   \(Format.duration(avgBlock))"
+              + "  (\(s.totalFocusBlocks) blocks)")
+    }
+    if let switchesPerDay = s.averageSwitchesPerDay {
+        print("  Switches/day      \(String(format: "%.1f", switchesPerDay))"
+              + "  (finished workdays)")
+    }
     if s.totalCallSeconds > 60 { print("  In calls          \(Format.duration(s.totalCallSeconds))") }
     if s.weekendWork > 60 { print("  Weekend work      \(Format.duration(s.weekendWork))") }
     if s.timeOffWork > 60 {

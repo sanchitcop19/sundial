@@ -124,7 +124,9 @@ struct StatsView: View {
                      s.countedDays.isEmpty ? "—" : Format.duration(s.averageWorkPerActiveDay),
                      sub: averageDayNote(s))
                 stat("Longest focus", Format.duration(s.longestFocus),
-                     sub: "tracked work, pauses excluded")
+                     sub: longestFocusNote(s))
+                stat("Deep work", Format.duration(s.totalDeepWork),
+                     sub: deepWorkNote(s))
                 if s.totalCallSeconds > 60 {
                     stat("In calls", Format.duration(s.totalCallSeconds),
                          sub: pct(s.totalCallSeconds, of: s.totalWork))
@@ -254,7 +256,10 @@ struct StatsView: View {
                 stat("Focused", active.isEmpty ? "—" : String(format: "%.0f%%", density * 100),
                      sub: "of a finished day")
                 stat("Switches", String(format: "%.1f/h", s.averageSwitchesPerWorkHour),
-                     sub: "changes of subject")
+                     sub: switchesPerDayNote(s))
+                stat("Avg. block",
+                     s.averageFocusBlockLength.map(Format.duration) ?? "—",
+                     sub: "focus blocks, pauses excluded")
                 if s.weekendWork > 60 {
                     stat("Weekend", Format.duration(s.weekendWork), tint: Theme.unclassified)
                 }
@@ -342,6 +347,26 @@ struct StatsView: View {
     private func pct(_ part: TimeInterval, of whole: TimeInterval) -> String {
         guard whole > 0 else { return "" }
         return String(format: "%.0f%% of work", part / whole * 100)
+    }
+
+    private func longestFocusNote(_ s: RangeStats) -> String {
+        let base = "tracked work, pauses excluded"
+        guard let today = s.today,
+              let todayLongest = s.days.first(where: { $0.day == today })?.longestFocus,
+              todayLongest > 0 else { return base }
+        return base + " · today \(Format.duration(todayLongest))"
+    }
+
+    private func deepWorkNote(_ s: RangeStats) -> String {
+        guard s.totalWork > 0 else { return "no work in this period" }
+        let blocks = s.deepWorkBlocks
+        return "\(pct(s.totalDeepWork, of: s.totalWork)) · \(blocks) "
+            + "block\(blocks == 1 ? "" : "s") ≥\(Format.duration(DeepWorkStats.deepBlockMinimum))"
+    }
+
+    private func switchesPerDayNote(_ s: RangeStats) -> String {
+        guard let perDay = s.averageSwitchesPerDay else { return "changes of subject" }
+        return String(format: "%.1f/day over finished workdays", perDay)
     }
 
     /// Median rather than mean: one very late night should not move "typical".

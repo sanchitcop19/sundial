@@ -92,6 +92,14 @@ public struct DayStats: Sendable, Equatable, Identifiable {
     /// and time entered by hand.
     public var longestFocus: TimeInterval
     public var focusBlocks: Int
+    /// Observed work time in all focus blocks, excluding brief pauses and
+    /// time entered by hand. What `averageFocusBlockLength` divides by.
+    public var focusWork: TimeInterval
+    /// Observed work time in focus blocks at least
+    /// `DeepWorkStats.deepBlockMinimum` long.
+    public var deepWork: TimeInterval
+    /// Focus blocks at least `DeepWorkStats.deepBlockMinimum` long.
+    public var deepWorkBlocks: Int
     /// How often the thing being worked on changed. High numbers mean a
     /// fragmented day even when the total looks healthy.
     public var contextSwitches: Int
@@ -109,6 +117,18 @@ public struct DayStats: Sendable, Equatable, Identifiable {
     /// What share of the working day was actually work.
     public var density: Double { span > 0 ? min(1, totals.work / span) : 0 }
 
+    /// Mean focus block length. Nil when the day had no observed work to
+    /// form a block from, rather than a zero-length average.
+    public var averageFocusBlockLength: TimeInterval? {
+        focusBlocks > 0 ? focusWork / Double(focusBlocks) : nil
+    }
+
+    /// Deep work as a share of all work, hand-entered time included in the
+    /// denominator. Nil when the day had no work.
+    public var deepWorkShare: Double? {
+        totals.work > 0 ? deepWork / totals.work : nil
+    }
+
     /// Decided with the same calendar the day was computed in. Using the
     /// process default here would let a timezone offset move a Saturday.
     public var isWeekend: Bool
@@ -119,7 +139,8 @@ public struct DayStats: Sendable, Equatable, Identifiable {
 
     public static func compute(day: String, segments: [Segment], presence: PresenceLog,
                                calendar: Calendar = .current,
-                               focusTolerance: TimeInterval = 120) -> DayStats {
+                               focusTolerance: TimeInterval =
+                                   DeepWorkStats.blockGapTolerance) -> DayStats {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
         f.calendar = calendar
@@ -127,15 +148,7 @@ public struct DayStats: Sendable, Equatable, Identifiable {
         let date = f.date(from: day) ?? segments.first?.start ?? Date()
 
         let active = segments.filter { $0.state == .work || $0.state == .personal }
-        let (longest, blocks) = focusRuns(segments, tolerance: focusTolerance)
-
-        var switches = 0
-        var lastKey: String?
-        for s in segments where s.state == .work {
-            let key = s.snapshot?.groupingKey ?? "-"
-            if let lastKey, lastKey != key { switches += 1 }
-            lastKey = key
-        }
+        let deep = DeepWorkStats(segments: segments, gapTolerance: focusTolerance)
 
         return DayStats(
             day: day, date: date,
@@ -144,28 +157,30 @@ public struct DayStats: Sendable, Equatable, Identifiable {
             personalByHour: Analytics.hourBuckets(segments, state: .personal, calendar: calendar),
             firstActivity: active.map(\.start).min(),
             lastActivity: active.map(\.end).max(),
-            longestFocus: longest, focusBlocks: blocks,
-            contextSwitches: switches,
+            longestFocus: deep.longestBlock, focusBlocks: deep.blockCount,
+            focusWork: deep.focusWork, deepWork: deep.deepWork,
+            deepWorkBlocks: deep.deepBlockCount,
+            contextSwitches: deep.contextSwitches,
             callSeconds: presence.call.reduce(0) { $0 + $1.duration },
             isWeekend: [1, 7].contains(calendar.component(.weekday, from: date)))
     }
 
+    /// The work time in each focus block, in the order the blocks occurred.
+    ///
     /// A focus block allows pauses of at most `tolerance`, but counts only
     /// work time. Measure the whole gap between work segments: one break can
     /// contain many short personal/away segments or gaps in the record.
     /// Manual entries contribute to totals, but cannot establish or bridge
     /// observed focus, since a daily total may be entered as a single span.
-    static func focusRuns(_ segments: [Segment],
-                          tolerance: TimeInterval) -> (longest: TimeInterval, count: Int) {
-        var longest: TimeInterval = 0
-        var count = 0
+    static func focusBlockLengths(_ segments: [Segment],
+                                  tolerance: TimeInterval) -> [TimeInterval] {
+        var lengths: [TimeInterval] = []
         var workInRun: TimeInterval = 0
         var lastWorkEnd: Date?
 
         func closeRun() {
             guard workInRun > 0 else { return }
-            count += 1
-            longest = max(longest, workInRun)
+            lengths.append(workInRun)
             workInRun = 0
         }
 
@@ -183,17 +198,27 @@ public struct DayStats: Sendable, Equatable, Identifiable {
             lastWorkEnd = s.end
         }
         closeRun()
-        return (longest, count)
+        return lengths
+    }
+
+    static func focusRuns(_ segments: [Segment],
+                          tolerance: TimeInterval) -> (longest: TimeInterval, count: Int) {
+        let lengths = focusBlockLengths(segments, tolerance: tolerance)
+        return (lengths.max() ?? 0, lengths.count)
     }
 
     public init(day: String, date: Date, totals: Totals, workByHour: [TimeInterval],
                 personalByHour: [TimeInterval], firstActivity: Date?, lastActivity: Date?,
-                longestFocus: TimeInterval, focusBlocks: Int, contextSwitches: Int,
+                longestFocus: TimeInterval, focusBlocks: Int,
+                focusWork: TimeInterval = 0, deepWork: TimeInterval = 0,
+                deepWorkBlocks: Int = 0, contextSwitches: Int,
                 callSeconds: TimeInterval, isWeekend: Bool = false, isTimeOff: Bool = false) {
         self.day = day; self.date = date; self.totals = totals
         self.workByHour = workByHour; self.personalByHour = personalByHour
         self.firstActivity = firstActivity; self.lastActivity = lastActivity
         self.longestFocus = longestFocus; self.focusBlocks = focusBlocks
+        self.focusWork = focusWork; self.deepWork = deepWork
+        self.deepWorkBlocks = deepWorkBlocks
         self.contextSwitches = contextSwitches; self.callSeconds = callSeconds
         self.isWeekend = isWeekend; self.isTimeOff = isTimeOff
     }
@@ -285,6 +310,44 @@ public struct RangeStats: Sendable, Equatable {
     }
 
     public var longestFocus: TimeInterval { days.map(\.longestFocus).max() ?? 0 }
+
+    /// Deep work across the range: observed work in blocks at least
+    /// `DeepWorkStats.deepBlockMinimum` long. Like `totalWork`, every day in
+    /// the range counts — today and days off included.
+    public var totalDeepWork: TimeInterval { days.reduce(0) { $0 + $1.deepWork } }
+    /// Deep-work sessions across the range.
+    public var deepWorkBlocks: Int { days.reduce(0) { $0 + $1.deepWorkBlocks } }
+    public var totalFocusBlocks: Int { days.reduce(0) { $0 + $1.focusBlocks } }
+    public var totalFocusWork: TimeInterval { days.reduce(0) { $0 + $1.focusWork } }
+
+    /// Mean focus block length across the range. Nil when the range held no
+    /// observed work to form a block from.
+    public var averageFocusBlockLength: TimeInterval? {
+        totalFocusBlocks > 0 ? totalFocusWork / Double(totalFocusBlocks) : nil
+    }
+
+    /// Deep work as a share of all work in the range, hand-entered included
+    /// in the denominator. Nil when the range held no work.
+    public var deepWorkShare: Double? {
+        totalWork > 0 ? totalDeepWork / totalWork : nil
+    }
+
+    /// The range's deep-work shape as one value, for callers that want the
+    /// totals together rather than piece by piece.
+    public var deepWorkStats: DeepWorkStats { DeepWorkStats(days: days) }
+
+    /// Context switches per finished workday, with the same time-off
+    /// convention as `averageWorkPerActiveDay`: days off stay out of the
+    /// count while switches on them are added in, so working on a day off
+    /// can only raise the figure. Worked on completed days only — today is
+    /// still being fragmented. Nil when there is no finished workday yet.
+    public var averageSwitchesPerDay: Double? {
+        let counted = countedDays
+        guard !counted.isEmpty else { return nil }
+        return Double(completedActiveDays.reduce(0) { $0 + $1.contextSwitches })
+            / Double(counted.count)
+    }
+
     public var totalCallSeconds: TimeInterval { days.reduce(0) { $0 + $1.callSeconds } }
 
     public var weekendWork: TimeInterval {
