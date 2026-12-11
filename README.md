@@ -416,6 +416,12 @@ So the phone does the parts it is genuinely good at:
 - **Your day at a glance.** Today's totals, recent days, the stretch list.
 - **Phone work you start yourself.** A labelled session with a stopwatch,
   recorded as your own entry and never presented as something measured.
+- **Live Activity (optional).** Start one from the Today tab and today's
+  classified work shows on the lock screen and in the Dynamic Island. It is a
+  still snapshot of the Mac's record as the phone last read it — it updates
+  when you open or refresh Sundial, says so with its "as of" time, and never
+  ticks or claims you are at the Mac. It ends at the end of the day or when
+  you tap End.
 
 Sync is over the same cloud folder the Mac backs up to — pick it once with the
 file picker, no account and no server. The Mac owns the mirrored files, so the

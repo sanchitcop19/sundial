@@ -72,6 +72,37 @@ struct TodayView: View {
                     }
                 } header: { Text(library.day) }
 
+                Section("Live Activity") {
+                    if library.isLiveActivityActive {
+                        HStack {
+                            Text("Work today")
+                            Spacer()
+                            Text(Format.duration(library.liveActivityWorkSeconds ?? 0))
+                                .monospacedDigit().foregroundStyle(TimeCategory.work.color)
+                        }
+                        if let at = library.liveActivityUpdatedAt {
+                            Text("As of \(Format.clock(at))")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        BusyButton("End Live Activity", role: .destructive,
+                                   isBusy: library.isBusy(Library.liveActivityKey)) {
+                            await library.endLiveActivity()
+                        }
+                    } else {
+                        BusyButton("Start Live Activity",
+                                   isBusy: library.isBusy(Library.liveActivityKey)) {
+                            await library.startLiveActivity()
+                        }
+                    }
+                    if let m = library.liveActivityMessage {
+                        Text(m).font(.footnote).foregroundStyle(.orange)
+                    }
+                    Text("Updates when you open Sundial. This is the Mac's record "
+                         + "as last read here — it does not tick live, and iOS cannot "
+                         + "tell whether you are at the Mac.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
                 if let s = library.status {
                     Section { Text(s).font(.footnote).foregroundStyle(.secondary) }
                 }
