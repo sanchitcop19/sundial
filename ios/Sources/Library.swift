@@ -222,9 +222,9 @@ final class Library: ObservableObject {
     private var encoder: JSONEncoder {
         let e = JSONEncoder()
         e.outputFormatting = [.sortedKeys]
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         e.dateEncodingStrategy = .custom { date, enc in
+            let f = ISO8601DateFormatter()
+            f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
             var c = enc.singleValueContainer()
             try c.encode(f.string(from: date))
         }
@@ -301,10 +301,10 @@ final class Library: ObservableObject {
             return ([], [])
         }
         let dec = JSONDecoder()
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         dec.dateDecodingStrategy = .custom { d in
             let t = try d.singleValueContainer().decode(String.self)
+            let f = ISO8601DateFormatter()
+            f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
             if let v = f.date(from: t) { return v }
             let plain = ISO8601DateFormatter(); plain.formatOptions = [.withInternetDateTime]
             return plain.date(from: t) ?? Date()
