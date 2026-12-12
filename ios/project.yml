@@ -68,6 +68,7 @@ targets:
     info:
       path: Widget/Info.plist
       properties:
+        CFBundleDisplayName: Sundial
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
