@@ -14,60 +14,76 @@ private func leftText(_ worked: TimeInterval) -> String {
     Format.duration(max(0, targetSeconds - worked))
 }
 
+/// Worked, at its shortest: "3h12m", not "3h 12m".
+private func workedText(_ worked: TimeInterval) -> String {
+    Format.duration(worked).replacingOccurrences(of: " ", with: "")
+}
+
+/// The day filling up: worked today as a share of the target.
+private func bar(_ worked: TimeInterval) -> some View {
+    GeometryReader { g in
+        ZStack(alignment: .leading) {
+            Capsule().fill(Color.white.opacity(0.18))
+            Capsule().fill(workColor)
+                .frame(width: g.size.width * min(1, max(0, worked / targetSeconds)))
+        }
+    }
+    .frame(height: 6)
+}
+
 /// The lock-screen and Dynamic Island face of the activity.
 ///
 /// Everything here is a still snapshot: today's classified work as the app
-/// last read it, plus when that was. There is no live ticking and no
+/// last read it, against the day's target. There is no live ticking and no
 /// presence claim, because the phone knows neither — see
 /// `WorkActivityAttributes`.
 struct SundialWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: WorkActivityAttributes.self) { context in
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text("●").foregroundStyle(workColor)
-                        Text("Sundial · Work today").font(.headline)
-                    }
-                    Text("\(leftText(context.state.workSecondsToday)) left today · "
-                         + "as of \(Format.clock(context.state.updatedAt)) · "
-                         + "updates when you open Sundial")
-                        .font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Text("●").foregroundStyle(workColor)
+                    Text("Sundial").font(.headline)
+                    Spacer()
+                    Text("\(leftText(context.state.workSecondsToday)) left")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(workColor)
                 }
-                Spacer()
-                Text(Format.duration(context.state.workSecondsToday))
-                    .font(.title3.weight(.semibold)).monospacedDigit()
+                bar(context.state.workSecondsToday)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(workedText(context.state.workSecondsToday))
+                        .font(.title3.weight(.semibold)).monospacedDigit()
+                    Text("worked today").font(.caption).foregroundStyle(.secondary)
+                }
             }
             .padding()
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text("●").foregroundStyle(workColor)
-                            Text("Sundial").font(.headline)
-                        }
-                        Text(context.attributes.day)
-                            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    HStack(spacing: 6) {
+                        Text("●").foregroundStyle(workColor)
+                        Text("Sundial").font(.headline)
                     }
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text(Format.duration(context.state.workSecondsToday))
-                            .font(.headline).monospacedDigit()
-                        Text("\(leftText(context.state.workSecondsToday)) left")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+                    Text("\(leftText(context.state.workSecondsToday)) left")
+                        .font(.headline).foregroundStyle(workColor)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    Text("As of \(Format.clock(context.state.updatedAt)) · "
-                         + "Updates when you open Sundial")
-                        .font(.caption).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 8) {
+                        bar(context.state.workSecondsToday)
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(workedText(context.state.workSecondsToday))
+                                .font(.headline).monospacedDigit()
+                            Text("worked today")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } compactLeading: {
                 HStack(spacing: 4) {
                     Text("●").foregroundStyle(workColor)
-                    Text(Format.duration(context.state.workSecondsToday)).monospacedDigit()
+                    Text(workedText(context.state.workSecondsToday)).monospacedDigit()
                 }
             } compactTrailing: {
                 Text("\(leftText(context.state.workSecondsToday)) left")
