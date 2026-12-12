@@ -7,8 +7,7 @@ import SundialCore
 ///
 /// iOS cannot see which app is in front - there is no API for it, and Screen
 /// Time data never leaves its own report extension. So this is a companion, not
-/// a second tracker: it shows the Mac's record, lets the review queue be worked
-/// anywhere, and records phone work you start yourself.
+/// a second tracker: it shows the Mac's record for today.
 ///
 /// Writes never touch the mirrored files, which the Mac overwrites. They go
 /// into an `inbox` folder the Mac drains, so neither side can clobber the other.
@@ -16,15 +15,10 @@ import SundialCore
 final class Library: ObservableObject {
     @Published private(set) var folder: URL?
     @Published private(set) var day: String = Format.day(Date())
-    @Published private(set) var segments: [Segment] = []
     @Published private(set) var totals = Totals()
-    @Published private(set) var reviewItems: [ReviewItem] = []
-    @Published private(set) var daily: [DailySummary] = []
     @Published private(set) var rules = RuleSet()
     @Published private(set) var status: String?
-    @Published private(set) var hasDetail = false
     @Published private(set) var pendingCount = 0
-    @Published var activeSession: ManualSession?
 
     /// Today's classified work seconds as last read here, or nil when this
     /// load knows no total for today (see `TodayWork`). Nil is unknown,
@@ -41,19 +35,9 @@ final class Library: ObservableObject {
     private var liveActivity: Activity<WorkActivityAttributes>?
 
     private let bookmarkKey = "sundial.folder.bookmark"
-    private let sessionKey = "sundial.session.active"
-
-    struct ManualSession: Codable, Equatable {
-        var start: Date
-        var label: String
-        var outcome: Outcome
-    }
 
     init() {
         restoreFolder()
-        if let d = UserDefaults.standard.data(forKey: sessionKey) {
-            activeSession = try? JSONDecoder().decode(ManualSession.self, from: d)
-        }
         // Adopt an activity left running by a previous session so the screen
         // reflects it (and the first reload can update or roll it over).
         if let existing = Activity<WorkActivityAttributes>.activities.first {
@@ -91,7 +75,7 @@ final class Library: ObservableObject {
         folder?.stopAccessingSecurityScopedResource()
         UserDefaults.standard.removeObject(forKey: bookmarkKey)
         folder = nil
-        segments = []; totals = Totals(); reviewItems = []; daily = []
+        totals = Totals()
         // No total is known any more. An active activity keeps its last
         // snapshot (and its "as of" time stands) rather than being zeroed.
         todayWorkSeconds = nil
@@ -127,7 +111,6 @@ final class Library: ObservableObject {
         var status: String?
         var segments: [Segment] = []
         var totals = Totals()
-        var reviewItems: [ReviewItem] = []
         var pendingCount: Int?
     }
 
@@ -144,13 +127,9 @@ final class Library: ObservableObject {
         // Disconnected or pointed elsewhere while reading: drop the result.
         guard self.folder == folder else { return }
         rules = loaded.rules
-        daily = loaded.daily
         day = loaded.day
-        hasDetail = loaded.hasDetail
         status = loaded.status
-        segments = loaded.segments
         totals = loaded.totals
-        reviewItems = loaded.reviewItems
         if let n = loaded.pendingCount { pendingCount = n }
         let today = Format.day(Date())
         todayWorkSeconds = TodayWork.seconds(today: today, totalsDay: loaded.day,
@@ -329,7 +308,6 @@ final class Library: ObservableObject {
         out.segments = Classifier(rules: out.rules, settings: .default)
             .classify(observations: observations, presence: presence)
         out.totals = Totals.compute(out.segments)
-        out.reviewItems = ReviewItem.build(from: out.segments)
         out.pendingCount = (try? fm.contentsOfDirectory(atPath: inbox(in: folder).path).count) ?? 0
         return out
     }
@@ -340,91 +318,6 @@ final class Library: ObservableObject {
         let dir = folder.appendingPathComponent("inbox")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
-    }
-
-    /// Writes one file into the inbox off the main thread.
-    private func send(_ data: Data?, named name: String, to folder: URL) async {
-        guard let data else { return }
-        await Task.detached(priority: .userInitiated) {
-            let scoped = folder.startAccessingSecurityScopedResource()
-            defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
-            try? data.write(to: Library.inbox(in: folder).appendingPathComponent(name),
-                            options: .atomic)
-        }.value
-    }
-
-    private var encoder: JSONEncoder {
-        let e = JSONEncoder()
-        e.outputFormatting = [.sortedKeys]
-        e.dateEncodingStrategy = .custom { date, enc in
-            let f = ISO8601DateFormatter()
-            f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            var c = enc.singleValueContainer()
-            try c.encode(f.string(from: date))
-        }
-        return e
-    }
-
-    /// Rules added on the phone are applied locally at once so the screen
-    /// responds, and left in the inbox for the Mac to adopt.
-    ///
-    /// `key` names the button's job, so for example both choices on one review
-    /// row stay disabled while either is being sent.
-    func add(_ rule: Rule, key: String? = nil) async {
-        await run(key ?? "rule:\(rule.id.uuidString)") { await write(rule) }
-    }
-
-    private func write(_ rule: Rule) async {
-        guard let folder else { return }
-        rules.insertBySpecificity(rule)
-        await send(try? encoder.encode(rule), named: "rule-\(rule.id.uuidString).json", to: folder)
-        await reload()
-    }
-
-    func startSession(label: String, outcome: Outcome) {
-        activeSession = ManualSession(start: Date(), label: label, outcome: outcome)
-        persistSession()
-    }
-
-    static let stopKey = "session.stop"
-
-    func stopSession() async {
-        await run(Self.stopKey) { await finishSession() }
-    }
-
-    private func finishSession() async {
-        guard let s = activeSession, let folder else { return }
-        let end = Date()
-        guard end.timeIntervalSince(s.start) >= 5 else {
-            activeSession = nil
-            persistSession()
-            return
-        }
-        let span = ObservationSpan(
-            start: s.start, end: end,
-            snapshot: Snapshot(bundleId: MobileSession.bundleId, appName: "Phone",
-                               windowTitle: s.label, workspace: s.label))
-        await send(try? encoder.encode(span), named: "session-\(UUID().uuidString).json", to: folder)
-        // Cleared only once sent, so the timer stays up beside the spinner.
-        activeSession = nil
-        persistSession()
-        // Make sure the label has a rule, so phone time is not left unclassified.
-        if rules.match(span.snapshot) == nil {
-            await write(Rule(name: "Phone: \(s.label)",
-                             conditions: [Condition(.bundleId, .equals, MobileSession.bundleId),
-                                          Condition(.workspace, .equals, s.label)],
-                             outcome: s.outcome, origin: .manual))
-        } else {
-            await reload()
-        }
-    }
-
-    private func persistSession() {
-        if let s = activeSession, let d = try? JSONEncoder().encode(s) {
-            UserDefaults.standard.set(d, forKey: sessionKey)
-        } else {
-            UserDefaults.standard.removeObject(forKey: sessionKey)
-        }
     }
 
     /// Sessions still waiting for the Mac to pick them up.
@@ -453,10 +346,4 @@ final class Library: ObservableObject {
         }
         return (obs, obs.map { Span($0.start, $0.end) })
     }
-}
-
-/// Time recorded on the phone is tagged with this instead of a real bundle id,
-/// so it is obvious in the record where it came from.
-enum MobileSession {
-    static let bundleId = "sundial.phone.session"
 }

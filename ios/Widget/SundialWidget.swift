@@ -7,6 +7,13 @@ import SundialCore
 /// activity and the app speak in the same colours.
 private let workColor = Color(red: 0.20, green: 0.65, blue: 0.42)
 
+/// The workday the pill counts down from: worked today, and left of this.
+private let targetSeconds: TimeInterval = 8 * 3600
+
+private func leftText(_ worked: TimeInterval) -> String {
+    Format.duration(max(0, targetSeconds - worked))
+}
+
 /// The lock-screen and Dynamic Island face of the activity.
 ///
 /// Everything here is a still snapshot: today's classified work as the app
@@ -22,8 +29,9 @@ struct SundialWidget: Widget {
                         Text("●").foregroundStyle(workColor)
                         Text("Sundial · Work today").font(.headline)
                     }
-                    Text("As of \(Format.clock(context.state.updatedAt)) · "
-                         + "Updates when you open Sundial")
+                    Text("\(leftText(context.state.workSecondsToday)) left today · "
+                         + "as of \(Format.clock(context.state.updatedAt)) · "
+                         + "updates when you open Sundial")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -47,7 +55,7 @@ struct SundialWidget: Widget {
                     VStack(alignment: .trailing, spacing: 2) {
                         Text(Format.duration(context.state.workSecondsToday))
                             .font(.headline).monospacedDigit()
-                        Text("work today")
+                        Text("\(leftText(context.state.workSecondsToday)) left")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -59,10 +67,10 @@ struct SundialWidget: Widget {
             } compactLeading: {
                 HStack(spacing: 4) {
                     Text("●").foregroundStyle(workColor)
-                    Text("Work")
+                    Text(Format.duration(context.state.workSecondsToday)).monospacedDigit()
                 }
             } compactTrailing: {
-                Text(Format.duration(context.state.workSecondsToday)).monospacedDigit()
+                Text("\(leftText(context.state.workSecondsToday)) left")
             } minimal: {
                 Text("●").foregroundStyle(workColor)
             }
